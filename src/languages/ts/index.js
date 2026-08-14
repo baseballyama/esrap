@@ -335,8 +335,17 @@ export default (options = {}) => {
 	 * @param {{ line: number, column: number }} to
 	 * @param {boolean} pad
 	 * @param {boolean} [is_next_to_expression]
+	 * @param {boolean} [defer_type_casts] leave type cast comments (and everything
+	 *   after them) for a node further down the leftmost chain to flush
 	 */
-	function flush_comments_until(context, from, to, pad, is_next_to_expression = false) {
+	function flush_comments_until(
+		context,
+		from,
+		to,
+		pad,
+		is_next_to_expression = false,
+		defer_type_casts = false
+	) {
 		let first = true;
 		let jsdoc_type_casts = 0;
 
@@ -344,6 +353,18 @@ export default (options = {}) => {
 			const comment = comments[comment_index];
 
 			if (comment && comment.loc && to && before(comment.loc.start, to)) {
+				// Acorn removes the parentheses that give a JSDoc `@type` comment cast semantics.
+				// We have to do a best guess (because we don't have access to the original source)
+				// to detect it based on the comment starting with `* @type {`, and only when
+				// it's an expression (e.g. `const foo = /** @type {number} */ (1);`), not something
+				// else like a statement (e.g. `/** @type {number} */ let foo;`).
+				const looks_like_type_cast =
+					comment.type === 'Block' && JSDOC_TYPE_CAST_REGEX.test(comment.value);
+
+				if (defer_type_casts && looks_like_type_cast) {
+					break;
+				}
+
 				if (first && from !== null && comment.loc.start.line > from.line) {
 					context.margin();
 					context.newline();
@@ -352,24 +373,15 @@ export default (options = {}) => {
 				first = false;
 
 				write_comment(comment, context);
-				// Acorn removes the parentheses that give a JSDoc `@type` comment cast semantics.
-				// We have to do a best guess (because we don't have access to the original source)
-				// to detect it based on the comment starting with `* @type {`, and only when
-				// it's an expression (e.g. `const foo = /** @type {number} */ (1);`), not something
-				// else like a statement (e.g. `/** @type {number} */ let foo;`).
-				const is_jsdoc_type_cast =
-					is_next_to_expression &&
-					comment.type === 'Block' &&
-					JSDOC_TYPE_CAST_REGEX.test(comment.value);
+
+				const is_jsdoc_type_cast = is_next_to_expression && looks_like_type_cast;
 
 				if (is_jsdoc_type_cast) {
 					context.write(' (');
 					jsdoc_type_casts += 1;
-				}
-
-				if (comment.loc.end.line < to.line) {
+				} else if (comment.loc.end.line < to.line) {
 					context.newline();
-				} else if (pad && !is_jsdoc_type_cast) {
+				} else if (pad) {
 					context.write(' ');
 				}
 
@@ -1080,12 +1092,20 @@ export default (options = {}) => {
 			let jsdoc_type_casts = 0;
 
 			if (node.loc) {
+				// if dropped parentheses sit between this node's start and its leftmost
+				// descendant, a type cast comment applies to that descendant (e.g. the
+				// `el` in `/** @type {T} */ (el).focus()`), so leave it for them
+				const defer_type_casts = has_dropped_paren(node);
+
 				jsdoc_type_casts = flush_comments_until(
 					context,
 					null,
 					node.loc.start,
 					true,
-					node.type in EXPRESSIONS_PRECEDENCE && is_expression_position(node, path)
+					!defer_type_casts &&
+						node.type in EXPRESSIONS_PRECEDENCE &&
+						is_expression_position(node, path),
+					defer_type_casts
 				);
 			}
 
@@ -2845,6 +2865,74 @@ function quote(string, char) {
 	}
 
 	return out + char;
+}
+
+/**
+ * For nodes whose first token can belong to a child expression (`a + b`,
+ * `a.b`, `a()`, `a;` …), returns that child.
+ * @param {any} node
+ * @returns {any}
+ */
+function leftmost_child(node) {
+	switch (node.type) {
+		case 'AssignmentExpression':
+		case 'BinaryExpression':
+		case 'LogicalExpression':
+			return node.left;
+
+		case 'CallExpression':
+			return node.callee;
+
+		case 'ChainExpression':
+		case 'ExpressionStatement':
+		case 'TSAsExpression':
+		case 'TSInstantiationExpression':
+		case 'TSNonNullExpression':
+		case 'TSSatisfiesExpression':
+			return node.expression;
+
+		case 'ConditionalExpression':
+			return node.test;
+
+		case 'MemberExpression':
+			return node.object;
+
+		case 'SequenceExpression':
+			return node.expressions?.[0];
+
+		case 'TaggedTemplateExpression':
+			return node.tag;
+
+		case 'UpdateExpression':
+			return node.prefix ? null : node.argument;
+
+		default:
+			return null;
+	}
+}
+
+/**
+ * Whether parentheses the parser dropped sit between the start of `node` and
+ * the start of one of the descendants along its leftmost chain. The only token
+ * that can occupy that span is a `(`, so a gap means the source parenthesized
+ * a sub-expression rather than the node itself — e.g. in `(el).focus()` the
+ * `CallExpression` starts at the `(` while `el` starts one character later.
+ * A preceding type cast comment then belongs to that descendant (the cast was
+ * of `el`), not to this node.
+ * @param {any} node
+ * @returns {boolean}
+ */
+function has_dropped_paren(node) {
+	let current = node;
+
+	while (current?.loc) {
+		const child = leftmost_child(current);
+		if (!child?.loc) return false;
+		if (before(current.loc.start, child.loc.start)) return true;
+		current = child;
+	}
+
+	return false;
 }
 
 /**
