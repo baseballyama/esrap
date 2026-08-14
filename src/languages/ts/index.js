@@ -430,8 +430,20 @@ export default (options = {}) => {
 	 * @param {TSESTree.Node[]} nodes
 	 * @param {{ line: number, column: number }} until
 	 * @param {boolean} pad
+	 * @param {string} [separator]
+	 * @param {boolean} [trailing_newline]
+	 * @param {boolean} [defer_type_casts] leave type cast comments for whatever
+	 *   is printed after the sequence (e.g. an arrow function's expression body)
 	 */
-	function sequence(context, nodes, until, pad, separator = ',', trailing_newline = true) {
+	function sequence(
+		context,
+		nodes,
+		until,
+		pad,
+		separator = ',',
+		trailing_newline = true,
+		defer_type_casts = false
+	) {
 		let multiline = false;
 		let length = -1;
 
@@ -493,7 +505,14 @@ export default (options = {}) => {
 			prev = child;
 		}
 
-		flush_comments_until(context, nodes[nodes.length - 1]?.loc?.end ?? null, until, false);
+		flush_comments_until(
+			context,
+			nodes[nodes.length - 1]?.loc?.end ?? null,
+			until,
+			false,
+			false,
+			defer_type_casts
+		);
 
 		if (multiline) {
 			context.dedent();
@@ -1150,7 +1169,17 @@ export default (options = {}) => {
 			}
 
 			context.write('(');
-			sequence(context, node.params, (node.returnType ?? node.body).loc?.start ?? null, false);
+			sequence(
+				context,
+				node.params,
+				(node.returnType ?? node.body).loc?.start ?? null,
+				false,
+				',',
+				true,
+				// a type cast comment before the expression body belongs to the
+				// body, not inside the parameter list
+				node.body.type !== 'BlockStatement'
+			);
 			context.write(')');
 
 			if (node.returnType) context.visit(node.returnType);

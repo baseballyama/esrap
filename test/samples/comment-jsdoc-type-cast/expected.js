@@ -28,3 +28,6 @@ const product = (/** @type {number} */ (foo + bar)) * bar;
 const tagged = /** @type {string} */ (tag)`template`;
 
 /** @type {number} */ (foo).bar = 1;
+
+const arrow = () => /** @type {number} */ (foo);
+const arrowWithParams = (foo, bar) => /** @type {number} */ (foo);
