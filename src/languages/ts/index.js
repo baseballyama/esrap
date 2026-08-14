@@ -5,6 +5,10 @@ import { Context } from 'esrap';
 
 /** @typedef {TSESTree.Node} Node */
 
+// Matches block comments that act as JSDoc type casts when followed by a
+// parenthesized expression, i.e. a `@ type {...}` (sans space) JSDoc tag
+const JSDOC_TYPE_CAST_REGEX = /(?:^|\n)\s*\*\s*@type\s*{/;
+
 /** @type {Record<TSESTree.Expression['type'] | 'Super' | 'RestElement', number>} */
 export const EXPRESSIONS_PRECEDENCE = {
 	JSXFragment: 20,
@@ -302,6 +306,13 @@ export default (options = {}) => {
 				comment.loc.start.line === prev.line &&
 				(next === null || before(comment.loc.end, next))
 			) {
+				// a `/** @type {...} */` block comment followed by another node is
+				// (most likely) a type cast of that node, not a trailing comment —
+				// leave it so the next node can restore its parentheses
+				if (next !== null && comment.type === 'Block' && JSDOC_TYPE_CAST_REGEX.test(comment.value)) {
+					break;
+				}
+
 				context.write(' ');
 				write_comment(comment, context);
 
@@ -349,7 +360,7 @@ export default (options = {}) => {
 				const is_jsdoc_type_cast =
 					is_next_to_expression &&
 					comment.type === 'Block' &&
-					/(?:^|\n)\s*\*\s*@type\s*{/.test(comment.value);
+					JSDOC_TYPE_CAST_REGEX.test(comment.value);
 
 				if (is_jsdoc_type_cast) {
 					context.write(' (');

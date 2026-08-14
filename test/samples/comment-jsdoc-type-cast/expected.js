@@ -2,7 +2,9 @@ const foo = /** @type {number} */ (1);
 const bar = /** @type {number} */ (/** @type {number} */ (1));
 
 call(/** @type {number} */ (foo));
+call(foo, /** @type {number} */ (bar), /** @type {number} */ (foo));
 
+const pair = [foo, /** @type {number} */ (bar)];
 const arr = [/** @type {number} */ (foo)];
 const obj = { key: /** @type {number} */ (foo) };
 

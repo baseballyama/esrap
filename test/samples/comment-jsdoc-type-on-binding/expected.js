@@ -6,8 +6,8 @@ let /** @type {number} */ a,
 function fn(/** @type {number} */ x) {}
 
 const obj = {
-	/** @type {number} */ value: 1, /** @type {number} */
-	shorthand
+	/** @type {number} */ value: 1,
+	/** @type {number} */ shorthand
 };
 
 for (let /** @type {number} */ i = 0; i < 10; i += 1) {}
