@@ -219,6 +219,14 @@ export default (options = {}) => {
 	let comment_index = 0;
 
 	/**
+	 * Ancestors of the node currently being visited (via `context.visit`).
+	 * Used to determine whether a node sits in expression position, which
+	 * decides if a preceding JSDoc `@type` comment is a type cast.
+	 * @type {TSESTree.Node[]}
+	 */
+	const path = [];
+
+	/**
 	 * Write additional comments for a node
 	 * @param {Context} context
 	 * @param {BaseComment[] | undefined} comments
@@ -1066,11 +1074,16 @@ export default (options = {}) => {
 					null,
 					node.loc.start,
 					true,
-					node.type in EXPRESSIONS_PRECEDENCE
+					node.type in EXPRESSIONS_PRECEDENCE && is_expression_position(node, path)
 				);
 			}
 
-			visit(node);
+			path.push(node);
+			try {
+				visit(node);
+			} finally {
+				path.pop();
+			}
 
 			if (jsdoc_type_casts > 0) {
 				context.write(')'.repeat(jsdoc_type_casts));
@@ -2821,6 +2834,172 @@ function quote(string, char) {
 	}
 
 	return out + char;
+}
+
+/**
+ * Whether `node` occupies a position in which an expression may appear, meaning
+ * it is safe to wrap it in parentheses to preserve a JSDoc type cast. Some
+ * nodes (e.g. `VariableDeclarator`) are printed without going through
+ * `context.visit`, so their expression slots are checked from the nearest
+ * visited ancestor instead. Positions not listed here return `false` — a false
+ * negative merely drops the cast's parentheses, whereas a false positive would
+ * produce invalid syntax such as `let (foo);` when wrapping a binding
+ * (https://github.com/sveltejs/esrap/issues/164)
+ *
+ * @param {TSESTree.Node} node
+ * @param {TSESTree.Node[]} path
+ * @returns {boolean}
+ */
+function is_expression_position(node, path) {
+	const parent = /** @type {any} */ (path[path.length - 1]);
+	if (!parent) return false;
+
+	switch (parent.type) {
+		case 'ArrayExpression':
+			return parent.elements?.includes(node) ?? false;
+
+		case 'ArrowFunctionExpression':
+			return node === parent.body;
+
+		case 'AssignmentExpression':
+			return (
+				node === parent.right ||
+				(node === parent.left && (node.type === 'Identifier' || node.type === 'MemberExpression'))
+			);
+
+		case 'AssignmentPattern':
+			return node === parent.right;
+
+		case 'AwaitExpression':
+		case 'JSXSpreadAttribute':
+		case 'ReturnStatement':
+		case 'SpreadElement':
+		case 'ThrowStatement':
+		case 'UnaryExpression':
+		case 'UpdateExpression':
+		case 'YieldExpression':
+			return node === parent.argument;
+
+		case 'BinaryExpression':
+		case 'LogicalExpression':
+			return node === parent.left || node === parent.right;
+
+		case 'CallExpression':
+		case 'NewExpression':
+			return node === parent.callee || (parent.arguments?.includes(node) ?? false);
+
+		case 'ChainExpression':
+		case 'Decorator':
+		case 'ExpressionStatement':
+		case 'JSXExpressionContainer':
+		case 'JSXSpreadChild':
+		case 'ParenthesizedExpression':
+		case 'TSAsExpression':
+		case 'TSExportAssignment':
+		case 'TSInstantiationExpression':
+		case 'TSNonNullExpression':
+		case 'TSSatisfiesExpression':
+		case 'TSTypeAssertion':
+			return node === parent.expression;
+
+		case 'ClassDeclaration':
+		case 'ClassExpression':
+			return node === parent.superClass;
+
+		case 'ConditionalExpression':
+			return node === parent.test || node === parent.consequent || node === parent.alternate;
+
+		case 'DoWhileStatement':
+		case 'IfStatement':
+		case 'WhileStatement':
+			return node === parent.test;
+
+		case 'ExportDefaultDeclaration':
+			return node === parent.declaration;
+
+		case 'ForInStatement':
+		case 'ForOfStatement':
+			return node === parent.right;
+
+		case 'ForStatement':
+			// the init's declarators are printed without a `context.visit` call,
+			// so their init expressions show up with the `ForStatement` as parent
+			return (
+				node === parent.init ||
+				node === parent.test ||
+				node === parent.update ||
+				(parent.init?.type === 'VariableDeclaration' &&
+					(parent.init.declarations?.some((/** @type {any} */ d) => node === d.init) ?? false))
+			);
+
+		case 'ImportExpression':
+			return node === parent.source || node === parent.options;
+
+		case 'MemberExpression':
+			return node === parent.object || (parent.computed && node === parent.property);
+
+		case 'MethodDefinition':
+		case 'TSAbstractMethodDefinition':
+			return parent.computed && node === parent.key;
+
+		case 'Property': {
+			if (parent.computed && node === parent.key) return true;
+			if (node !== parent.value) return false;
+
+			// only object literal values (not destructuring patterns), and only
+			// when not printed as a shorthand property (`{ (foo) }` is invalid) —
+			// mirrors the shorthand detection of the `Property` visitor
+			if (path[path.length - 2]?.type !== 'ObjectExpression') return false;
+
+			const value = parent.value.type === 'AssignmentPattern' ? parent.value.left : parent.value;
+			const shorthand =
+				!parent.computed &&
+				parent.kind === 'init' &&
+				parent.key.type === 'Identifier' &&
+				value.type === 'Identifier' &&
+				parent.key.name === value.name;
+
+			return !shorthand;
+		}
+
+		case 'AccessorProperty':
+		case 'PropertyDefinition':
+		case 'TSAbstractAccessorProperty':
+		case 'TSAbstractPropertyDefinition':
+			return node === parent.value || (parent.computed && node === parent.key);
+
+		case 'SequenceExpression':
+		case 'TemplateLiteral':
+			return parent.expressions?.includes(node) ?? false;
+
+		case 'SwitchCase':
+			return node === parent.test;
+
+		case 'SwitchStatement':
+			// case tests are printed without a `context.visit` call on the
+			// `SwitchCase` itself, so they show up with the switch as parent
+			return (
+				node === parent.discriminant ||
+				(parent.cases?.some((/** @type {any} */ c) => node === c.test) ?? false)
+			);
+
+		case 'TaggedTemplateExpression':
+			return node === parent.tag;
+
+		case 'VariableDeclaration':
+			// declarators are printed without a `context.visit` call, so their
+			// init expressions show up with the declaration itself as parent
+			return parent.declarations?.some((/** @type {any} */ d) => node === d.init) ?? false;
+
+		case 'VariableDeclarator':
+			return node === parent.init;
+
+		case 'WithStatement':
+			return node === parent.object;
+
+		default:
+			return false;
+	}
 }
 
 /**

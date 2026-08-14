@@ -1,0 +1,11 @@
+{
+  "version": 3,
+  "names": [],
+  "sources": [
+    "input.js"
+  ],
+  "sourcesContent": [
+    "let /** @type {number | undefined} */ computed;\n\nlet /** @type {number} */ a, /** @type {string} */ b;\n\nfunction fn(/** @type {number} */ x) {}\n\nconst obj = { /** @type {number} */ value: 1, /** @type {number} */ shorthand };\n\nfor (let /** @type {number} */ i = 0; i < 10; i += 1) {}\n\nfor (const /** @type {string} */ key in source) {}\n"
+  ],
+  "mappings": "AAAA,IAAI,kCAAkC,QAAQ;;AAE9C,IAAI,sBAAsB,CAAC;uBAAwB,CAAC;;AAEpD,QAAQ,CAAC,EAAE,uBAAuB,CAAC,EAAE,CAAC,AAAA,CAAC;;AAEvC,MAAM,AAAA,GAAG;uBAA2B,KAAK,EAAE,CAAC;CAAwB,SAAS;;;AAE7E,GAAG,EAAE,IAAI,sBAAsB,CAAC,GAAG,CAAC,EAAE,CAAC,GAAG,EAAE,EAAE,CAAC,IAAI,CAAC,EAAE,CAAC,AAAA,CAAC;;AAExD,IAAI,CAAC,MAAM,sBAAsB,GAAG,IAAI,MAAM,EAAE,CAAC,AAAA,CAAC"
+}
